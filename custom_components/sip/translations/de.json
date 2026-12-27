@@ -64,30 +64,25 @@
         "data": {
           "notify_enabled": "Handy-Benachrichtigung bei eingehendem Anruf",
           "notify_path": "Von Annehmen geöffnete Seite (z. B. /lovelace/intercom)",
-          "notify_exclude": "Nicht zu benachrichtigende Handys",
+          "notify_exclude": "Von Benachrichtigungen ausgeschlossene Handys",
           "codec_preference": "Codec-Präferenz",
-          "recording_format": "Aufnahmeformat",
           "recording_folder": "Ordner der Aufnahmen",
           "recording_retention_days": "Aufnahmen aufbewahren (Tage)",
-          "door_target": "Türöffner: SIP-Benutzer der Außenstation",
-          "door_src_addr": "Türöffner: Absenderadresse (hex)",
-          "door_dst_addr": "Türöffner: Türadresse (hex)",
-          "door_method": "Türöffner: Methode",
-          "door_dtmf": "Türöffner: DTMF-Ersatzcode"
+          "door_target": "SIP-Benutzer der Außenstation",
+          "door_name": "Name der Außenstation",
+          "door_method": "Türöffner-Methode",
+          "door_dtmf": "DTMF-Code des Türöffners"
         },
         "data_description": {
-          "notify_enabled": "Sendet an jedes Handy mit der Home-Assistant-App eine Benachrichtigung mit hoher Priorität und den Schaltflächen Annehmen und Ablehnen.",
-          "notify_path": "Dashboard-Seite mit der SIP-Karte. Tippen auf Annehmen in der Benachrichtigung öffnet sie.",
-          "notify_exclude": "Handys, die die Benachrichtigung bei eingehendem Anruf nicht erhalten sollen.",
-          "codec_preference": "Legt fest, welche Audio-Codecs in welcher Reihenfolge angeboten werden. Bei einseitigem Audio (z. B. an einer FRITZ!Box, die G.722 aushandelt) wähle eine reine G.711-Voreinstellung. Beim Speichern wird das Konto neu geladen.",
-          "recording_format": "Format der automatischen Aufnahmen, solange der Schalter Anrufe aufzeichnen eingeschaltet ist: Audio und Video (.mp4) oder nur Audio (.wav). Jeder Anruf wird vom ersten Klingeln bis zum Ende aufgezeichnet.",
-          "recording_folder": "Ordner der automatischen Aufnahmen. Ein relativer Name liegt im lokalen Medienordner (z. B. intercom → /media/intercom), damit die Aufnahmen unter Medien erscheinen.",
-          "recording_retention_days": "Ältere automatische Aufnahmen werden gelöscht (Prüfung alle 6 Stunden). 0 behält sie für immer. Andere Dateien im Ordner werden nie gelöscht.",
-          "door_target": "SIP-Benutzer, an den der OPEN_DOOR-Befehl gesendet wird (die Außenstation). Standardwerte lassen, wenn sie zu deinem BPT-System passen.",
-          "door_src_addr": "BPT-Adresse des Absenders, wie im Verkehr der Türstation sichtbar. Hex, z. B. 00e70100.",
-          "door_dst_addr": "BPT-Adresse der Tür (Außenstation). Hex, z. B. 00e00000.",
-          "door_method": "Wie die Schlüssel-Taste die Tür öffnet. Nachricht = BPT-OPEN_DOOR-Befehl (ohne Anruf); DTMF = Außenstation anrufen und Code senden.",
-          "door_dtmf": "DTMF-Code, der während des Anrufs gesendet wird. Dient als Rückfall, wenn der OPEN_DOOR-Befehl nicht akzeptiert wird, und als einzige Methode im DTMF-Modus. Leer = kein Rückfall."
+          "notify_enabled": "Benachrichtigt die Handys mit der Home-Assistant-App, mit den Schaltflächen Annehmen und Ablehnen.",
+          "notify_path": "Dashboard-Seite mit der Karte der Sprechanlage.",
+          "codec_preference": "Automatisch beibehalten. Bei Audio in nur einer Richtung Nur G.711 versuchen.",
+          "recording_folder": "Im Medienordner von Home Assistant.",
+          "recording_retention_days": "Ältere werden gelöscht. 0 = immer behalten.",
+          "door_target": "Wird für die Live-Ansicht und den Türöffner verwendet.",
+          "door_name": "Wird anstelle der Nummer angezeigt. Leer = Nummer anzeigen.",
+          "door_method": "Art, wie der Türöffner-Befehl gesendet wird.",
+          "door_dtmf": "Code, der während des Anrufs zum Öffnen der Tür gesendet wird."
         }
       }
     }
@@ -98,15 +93,6 @@
     },
     "target_not_loaded": {
       "message": "Das Ziel des SIP-Dienstes entspricht keinem geladenen SIP-Konto."
-    },
-    "not_in_call": {
-      "message": "Medien können nicht abgespielt werden: Die SIP-Leitung befindet sich in keinem aktiven Anruf."
-    },
-    "media_source_resolve_failed": {
-      "message": "Medienquelle {media_id} konnte nicht aufgelöst werden: {error}"
-    },
-    "media_url_prepare_failed": {
-      "message": "Medien-URL {url} konnte nicht vorbereitet werden: {error}"
     }
   },
   "entity": {
@@ -126,29 +112,11 @@
           "incoming": "Eingehend",
           "outgoing": "Ausgehend"
         }
-      },
-      "negotiated_codec": {
-        "name": "Verhandelter Codec"
-      },
-      "call_audio": {
-        "name": "Anruf-Audio",
-        "state": {
-          "none": "Kein Medium",
-          "no_rx": "Kein Empfang (einseitig)",
-          "no_tx": "Kein Senden (einseitig)",
-          "bidirectional": "Bidirektional"
-        }
-      },
-      "last_call_reason": {
-        "name": "Letzter Auflegegrund"
       }
     },
     "binary_sensor": {
       "call_active": {
         "name": "Anruf aktiv"
-      },
-      "audio_bidirectional": {
-        "name": "Bidirektionales Audio"
       }
     },
     "switch": {
@@ -183,7 +151,6 @@
             "state": {
               "incoming": "Eingehender Anruf",
               "connected": "Anruf verbunden",
-              "playback_done": "Wiedergabe beendet",
               "dtmf": "DTMF-Tastendruck",
               "ended": "Anruf beendet",
               "recording_started": "Aufnahme gestartet",
@@ -202,7 +169,7 @@
       "fields": {
         "number": {
           "name": "Nummer",
-          "description": "SIP-Zielnummer oder -URI zum Wählen (z. B. 100 oder sip:100@freepbx)."
+          "description": "Nebenstelle oder SIP-URI. Leer = die Außenstation aus den Optionen anrufen."
         },
         "ring_timeout": {
           "name": "Klingel-Timeout",
@@ -236,21 +203,7 @@
     },
     "open_door": {
       "name": "Tür öffnen",
-      "description": "Öffnet die Tür ohne Anruf (BPT-OPEN_DOOR-Befehl).",
-      "fields": {
-        "src_addr": {
-          "name": "Absenderadresse",
-          "description": "BPT-Adresse des Absenders (hex). Sonst die Option."
-        },
-        "dst_addr": {
-          "name": "Türadresse",
-          "description": "BPT-Adresse der Tür (hex). Sonst die Option."
-        },
-        "target": {
-          "name": "Außenstation",
-          "description": "SIP-Benutzer der Außenstation. Sonst die Option."
-        }
-      }
+      "description": "Öffnet die Tür der Außenstation."
     }
   },
   "issues": {
@@ -269,16 +222,10 @@
         "g711_only_pcma_first": "Nur G.711 (PCMA → PCMU)"
       }
     },
-    "recording_format": {
-      "options": {
-        "video": "Audio und Video (.mp4)",
-        "audio": "Nur Audio (.wav)"
-      }
-    },
     "door_method": {
       "options": {
-        "message": "BPT-OPEN_DOOR-Nachricht (ohne Anruf)",
-        "dtmf": "Anruf und DTMF-Code"
+        "message": "SIP MESSAGE (BPT)",
+        "dtmf": "Anruf+DTMF (Universell)"
       }
     }
   }

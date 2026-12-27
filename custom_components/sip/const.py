@@ -18,16 +18,13 @@ CONF_OUTBOUND_PROXY = "outbound_proxy"
 CONF_AUTH_USERNAME = "authentication_username"
 CONF_MEDIA_TIMEOUT = "media_timeout"
 CONF_MAX_CALL_DURATION = "max_call_duration"
-# Key of the Assist system user created by older versions (removed on setup).
-CONF_ASSIST_USER = "assist_user"
 CONF_CODEC_PREFERENCE = "codec_preference"
 CONF_USE_OBSERVED_ADDRESS = "use_observed_address"
 # Automatic call recording (options).
-CONF_RECORDING_FORMAT = "recording_format"
 # Apriporta BPT (SIP MESSAGE OPEN_DOOR, senza chiamare).
-CONF_DOOR_SRC_ADDR = "door_src_addr"
-CONF_DOOR_DST_ADDR = "door_dst_addr"
 CONF_DOOR_TARGET = "door_target"
+# Nome mostrato al posto del numero del posto esterno (vuoto = numero).
+CONF_DOOR_NAME = "door_name"
 CONF_DOOR_METHOD = "door_method"
 CONF_DOOR_DTMF = "door_dtmf"
 CONF_RECORDING_FOLDER = "recording_folder"
@@ -41,13 +38,13 @@ DEFAULT_MEDIA_TIMEOUT = 30
 DEFAULT_MAX_CALL_DURATION = 3600
 DEFAULT_CODEC_PREFERENCE = "auto"
 DEFAULT_USE_OBSERVED_ADDRESS = False
-# Recording on/off is the "Record calls" switch; this is the file format:
-# video = .mp4 (audio and video), audio = .wav (audio only).
-RECORDING_FORMAT_OPTIONS = ("video", "audio")
-DEFAULT_RECORDING_FORMAT = "video"
 DEFAULT_RECORDING_FOLDER = "intercom"
 DEFAULT_RECORDING_RETENTION_DAYS = 30
-# Valori ricavati dall'app BPT: adattali al tuo impianto.
+# Le registrazioni di "Attiva video" (chiamata in uscita) piu' brevi di questi
+# secondi vengono scartate: aprendo l'app/card e chiudendo subito resterebbe un
+# file di pochi secondi inutile. Le chiamate in arrivo si salvano sempre.
+MIN_WATCH_RECORDING_SECONDS = 5
+# Indirizzi BPT fissi (non in opzioni): ricavati dal traffico dell'impianto.
 DEFAULT_DOOR_SRC_ADDR = "00e70100"
 DEFAULT_DOOR_DST_ADDR = "00e00000"
 DEFAULT_DOOR_TARGET = "00800000000"
@@ -72,6 +69,13 @@ EVENT_SIP_INCOMING_CALL = "sip_incoming_call"
 EVENT_SIP_CALL_CONNECTED = "sip_call_connected"
 EVENT_SIP_CALL_ENDED = "sip_call_ended"
 EVENT_SIP_DTMF_DIGIT = "sip_dtmf_digit"
-EVENT_SIP_PLAYBACK_DONE = "sip_playback_done"
 EVENT_SIP_RECORDING_STARTED = "sip_recording_started"
 EVENT_SIP_RECORDING_STOPPED = "sip_recording_stopped"
+
+# Linea occupata: attributi esposti dal media_player alle card. "line_owner" e'
+# il gettone della card che tiene la linea (vuoto = libera); "line_in_use" dice
+# se qualcuno la sta usando, cosi' le altre card mostrano "Occupato".
+ATTR_LINE_IN_USE = "line_in_use"
+ATTR_LINE_OWNER = "line_owner"
+# Stato di registrazione SIP, per il badge "Online/Offline" della card.
+ATTR_REGISTERED = "registered"

@@ -14,10 +14,8 @@ from typing import Any
 # Home Assistant OS mounts that are not always in allowlist_external_dirs.
 HAOS_RECORDING_ROOTS = ("/media", "/share")
 
-RECORDING_SUFFIX = ".wav"
-# .wav records the audio only, .mp4 audio and video (needs PyAV).
-VIDEO_RECORDING_SUFFIX = ".mp4"
-RECORDING_SUFFIXES = (RECORDING_SUFFIX, VIDEO_RECORDING_SUFFIX)
+# Audio and video (needs PyAV).
+RECORDING_SUFFIX = ".mp4"
 
 
 def resolve_recording_path(raw: str, base_dir: str) -> str:
@@ -82,16 +80,6 @@ def recording_allow_roots(extra: list[str] | None = None) -> list[str]:
     return roots
 
 
-def is_wav_file(path: str) -> bool:
-    """True if ``path`` starts with a RIFF/WAVE header."""
-    try:
-        with open(path, "rb") as fh:
-            header = fh.read(12)
-    except OSError:
-        return False
-    return len(header) == 12 and header[:4] == b"RIFF" and header[8:12] == b"WAVE"
-
-
 def is_mp4_file(path: str) -> bool:
     """True if ``path`` starts like an MP4 file (``ftyp`` box)."""
     try:
@@ -102,22 +90,17 @@ def is_mp4_file(path: str) -> bool:
     return len(header) == 8 and header[4:8] == b"ftyp"
 
 
-def is_video_recording(path: str) -> bool:
-    """True when ``path`` asks for an audio and video (MP4) recording."""
-    return str(path).lower().endswith(VIDEO_RECORDING_SUFFIX)
-
-
 def recording_target_error(path: str) -> str | None:
     """Why ``path`` must not be opened for recording, or None if it is safe.
 
-    Requires a ``.wav`` or ``.mp4`` suffix and never replaces an existing file
-    unless it is already a recording of that kind or empty: the recorder creates its
+    Requires an ``.mp4`` suffix and never replaces an existing file
+    unless it is already a recording or empty: the recorder creates its
     file before the first frame arrives, so a recording that never got audio
     (or crashed before the header was written) leaves a 0-byte file that a
     new recording must be able to reuse. Does blocking I/O.
     """
-    if not path.lower().endswith(RECORDING_SUFFIXES):
-        return "recording file must end in " + " or ".join(RECORDING_SUFFIXES)
+    if not path.lower().endswith(RECORDING_SUFFIX):
+        return f"recording file must end in {RECORDING_SUFFIX}"
     if os.path.lexists(path):
         if not os.path.isfile(path):
             return "recording path exists and is not a regular file"
@@ -125,8 +108,7 @@ def recording_target_error(path: str) -> str | None:
             empty = os.path.getsize(path) == 0
         except OSError:
             empty = False
-        previous = is_mp4_file(path) if is_video_recording(path) else is_wav_file(path)
-        if not empty and not previous:
+        if not empty and not is_mp4_file(path):
             return "refusing to overwrite an existing file that is not a recording"
     return None
 
@@ -210,20 +192,20 @@ def close_recorder_slot(data: dict[str, Any]) -> Any:
 
 
 # Automatic recordings: "2026-12-12_18-30-05_in_00800000000.mp4". Only files
-# with this exact shape are ever deleted by the clean-up.
+# with this exact shape are ever deleted by the clean-up (.wav: recordings made
+# by older versions).
 _AUTO_NAME = re.compile(
     r"^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_(?:in|out)_[A-Za-z0-9._-]*\.(?:mp4|wav)$"
 )
 
 
 def auto_recording_name(
-    when: datetime.datetime, incoming: bool, number: str, video: bool
+    when: datetime.datetime, incoming: bool, number: str
 ) -> str:
     """File name of an automatic recording (date, direction, number)."""
     safe = re.sub(r"[^A-Za-z0-9._-]", "", str(number or ""))[:40].strip(".")
-    suffix = VIDEO_RECORDING_SUFFIX if video else RECORDING_SUFFIX
     direction = "in" if incoming else "out"
-    return f"{when.strftime('%Y-%m-%d_%H-%M-%S')}_{direction}_{safe}{suffix}"
+    return f"{when.strftime('%Y-%m-%d_%H-%M-%S')}_{direction}_{safe}{RECORDING_SUFFIX}"
 
 
 def is_auto_recording(name: str) -> bool:

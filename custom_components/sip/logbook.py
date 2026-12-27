@@ -21,7 +21,6 @@ from .const import (
     EVENT_SIP_CALL_ENDED,
     EVENT_SIP_DTMF_DIGIT,
     EVENT_SIP_INCOMING_CALL,
-    EVENT_SIP_PLAYBACK_DONE,
     EVENT_SIP_RECORDING_STARTED,
     EVENT_SIP_RECORDING_STOPPED,
     EVENT_SIP_REGISTERED,
@@ -70,12 +69,6 @@ def async_describe_events(
         }
 
     @callback
-    def describe_playback_done(event: Event) -> dict[str, str]:
-        error = event.data.get("error")
-        message = f"playback failed: {error}" if error else "playback finished"
-        return {LOGBOOK_ENTRY_NAME: _name(event.data), LOGBOOK_ENTRY_MESSAGE: message}
-
-    @callback
     def describe_recording_started(event: Event) -> dict[str, str]:
         target = event.data.get("recording_file")
         message = f"recording started ({target})" if target else "recording started"
@@ -99,7 +92,6 @@ def async_describe_events(
     async_describe_event(DOMAIN, EVENT_SIP_CALL_CONNECTED, describe_connected)
     async_describe_event(DOMAIN, EVENT_SIP_CALL_ENDED, describe_ended)
     async_describe_event(DOMAIN, EVENT_SIP_DTMF_DIGIT, describe_dtmf)
-    async_describe_event(DOMAIN, EVENT_SIP_PLAYBACK_DONE, describe_playback_done)
     async_describe_event(
         DOMAIN, EVENT_SIP_RECORDING_STARTED, describe_recording_started
     )

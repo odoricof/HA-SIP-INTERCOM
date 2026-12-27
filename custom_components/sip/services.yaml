@@ -1,6 +1,6 @@
 dial:
   name: Dial
-  description: Initiate a SIP call to a specified number or SIP URI.
+  description: Initiate a SIP call. Without a number, calls the configured outdoor station.
   target:
     entity:
       integration: sip
@@ -8,8 +8,8 @@ dial:
   fields:
     number:
       name: Number
-      description: The extension number or full SIP URI to dial (e.g. 100, sip:100@freepbx).
-      required: true
+      description: Extension or SIP URI to dial. Leave empty to call the outdoor station set in the options.
+      required: false
       example: '100'
       selector:
         text: null
@@ -65,24 +65,8 @@ send_dtmf:
       selector:
         text: null
 open_door:
-  description: Open the door with the BPT OPEN_DOOR command (SIP MESSAGE, without calling). Uses the addresses from the integration options unless overridden here.
+  description: Opens the door of the outdoor station.
   target:
     entity:
       integration: sip
       domain: media_player
-  fields:
-    src_addr:
-      description: Sender BPT address (hex). Defaults to the option.
-      example: 00e70100
-      selector:
-        text: null
-    dst_addr:
-      description: Door BPT address (hex). Defaults to the option.
-      example: 00e00000
-      selector:
-        text: null
-    target:
-      description: SIP user of the outdoor station. Defaults to the option.
-      example: 00800000000
-      selector:
-        text: null

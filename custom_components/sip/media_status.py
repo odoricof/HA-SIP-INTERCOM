@@ -1,4 +1,4 @@
-"""Call-media view shared by sensors, binary_sensor, and media_player.
+"""Call-media view shared by the sensors and media_player.
 
 No Home Assistant imports. Tests load this module standalone.
 """
@@ -6,17 +6,6 @@ No Home Assistant imports. Tests load this module standalone.
 from __future__ import annotations
 
 from typing import Any
-
-# ~100 ms of 8 kHz s16le (or ~50 ms of 16 kHz G.722). Filters a stray packet.
-AUDIO_CONFIRM_BYTES = 1600
-
-AUDIO_PATH_OPTIONS = ("none", "no_rx", "no_tx", "bidirectional")
-CODEC_OPTIONS = ("G722", "PCMU", "PCMA")
-
-
-def audio_confirmed(rx: int, tx: int, threshold: int = AUDIO_CONFIRM_BYTES) -> bool:
-    """True when both directions carried more than a blip of PCM."""
-    return rx >= threshold and tx >= threshold
 
 
 def call_duration_seconds(runtime: dict[str, Any], now: float) -> int | None:
@@ -46,14 +35,9 @@ def media_view(
     path = rtp.get("audio_path") or "none"
     return {
         "codec": codec.get("negotiated"),
-        "payload_type": codec.get("payload_type"),
-        "sample_rate": codec.get("sample_rate"),
-        "telephone_event_pt": codec.get("telephone_event_pt"),
         "bytes_received": rx,
         "bytes_sent": tx,
         "audio_path": path,
-        "audio_confirmed": audio_confirmed(rx, tx),
         "last_end_reason": call.get("last_end_reason"),
         "call_duration": call_duration_seconds(runtime, now),
-        "in_call": bool(call.get("in_call")),
     }

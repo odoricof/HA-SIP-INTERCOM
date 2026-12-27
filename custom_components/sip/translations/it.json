@@ -64,30 +64,25 @@
         "data": {
           "notify_enabled": "Notifica sul telefono alla chiamata in arrivo",
           "notify_path": "Pagina aperta da Rispondi (es. /lovelace/videocitofono)",
-          "notify_exclude": "Telefoni da non avvisare",
+          "notify_exclude": "Telefoni esclusi dalle notifiche",
           "codec_preference": "Codec preferito",
-          "recording_format": "Formato delle registrazioni",
           "recording_folder": "Cartella delle registrazioni",
           "recording_retention_days": "Conserva le registrazioni per (giorni)",
-          "door_target": "Apriporta: utente SIP del posto esterno",
-          "door_src_addr": "Apriporta: indirizzo mittente (hex)",
-          "door_dst_addr": "Apriporta: indirizzo porta (hex)",
-          "door_method": "Apriporta: metodo",
-          "door_dtmf": "Apriporta: codice DTMF di ripiego"
+          "door_target": "Utente SIP del posto esterno",
+          "door_name": "Nome del posto esterno",
+          "door_method": "Metodo apriporta",
+          "door_dtmf": "Codice DTMF apriporta"
         },
         "data_description": {
-          "notify_enabled": "Invia a ogni telefono con l'app Home Assistant una notifica ad alta priorità con i pulsanti Rispondi e Rifiuta.",
-          "notify_path": "Pagina della dashboard con la card SIP. Toccando Rispondi nella notifica si apre questa pagina.",
-          "notify_exclude": "Telefoni che non devono ricevere la notifica di chiamata in arrivo.",
-          "codec_preference": "Sceglie quali codec audio proporre e in che ordine. Se le chiamate hanno l'audio in una sola direzione (per esempio con una FRITZ!Box che negozia G.722), scegli un'impostazione solo G.711. Salvando, l'account viene ricaricato.",
-          "recording_format": "Formato delle registrazioni automatiche, fatte quando l'interruttore Registra chiamate è acceso: audio e video (.mp4) o solo audio (.wav). Ogni chiamata viene registrata dal primo squillo alla fine.",
-          "recording_folder": "Cartella delle registrazioni automatiche. Un nome relativo finisce nella cartella multimediale locale (es. intercom → /media/intercom), così le registrazioni si vedono in Media.",
-          "recording_retention_days": "Le registrazioni automatiche più vecchie vengono eliminate (controllo ogni 6 ore). 0 le conserva per sempre. Gli altri file della cartella non vengono mai eliminati.",
-          "door_target": "Utente SIP a cui viene inviato il comando OPEN_DOOR (il posto esterno). Lascia i valori predefiniti se corrispondono al tuo impianto BPT.",
-          "door_src_addr": "Indirizzo BPT del mittente, come si vede nel traffico del videocitofono. Esadecimale, es. 00e70100.",
-          "door_dst_addr": "Indirizzo BPT della porta (posto esterno). Esadecimale, es. 00e00000.",
-          "door_method": "Come il pulsante chiave apre la porta. Messaggio = comando BPT OPEN_DOOR (senza chiamare); DTMF = chiama il posto esterno e invia un codice.",
-          "door_dtmf": "Codice DTMF inviato durante la chiamata. Usato come ripiego quando il comando OPEN_DOOR non viene accettato, e come unico metodo in modalità DTMF. Vuoto = nessun ripiego."
+          "notify_enabled": "Avvisa i telefoni con l'app Home Assistant, con i pulsanti Rispondi e Rifiuta.",
+          "notify_path": "Pagina della dashboard con la card del videocitofono.",
+          "codec_preference": "Lascia Automatico. Se l'audio funziona in una sola direzione, prova Solo G.711.",
+          "recording_folder": "All'interno della cartella Media di Home Assistant.",
+          "recording_retention_days": "Le più vecchie vengono eliminate. 0 = conserva sempre.",
+          "door_target": "Usato per Attiva video e Apri porta.",
+          "door_name": "Mostrato al posto del numero. Vuoto = mostra il numero.",
+          "door_method": "Modalità con cui viene inviato il comando apriporta.",
+          "door_dtmf": "Codice inviato durante la chiamata per aprire la porta."
         }
       }
     }
@@ -98,15 +93,6 @@
     },
     "target_not_loaded": {
       "message": "La destinazione del servizio SIP non corrisponde a nessun account SIP caricato."
-    },
-    "not_in_call": {
-      "message": "Impossibile riprodurre il contenuto: la linea SIP non è in una chiamata attiva."
-    },
-    "media_source_resolve_failed": {
-      "message": "Impossibile risolvere la sorgente multimediale {media_id}: {error}"
-    },
-    "media_url_prepare_failed": {
-      "message": "Impossibile preparare l'URL multimediale {url}: {error}"
     }
   },
   "entity": {
@@ -126,29 +112,11 @@
           "incoming": "In arrivo",
           "outgoing": "In uscita"
         }
-      },
-      "negotiated_codec": {
-        "name": "Codec negoziato"
-      },
-      "call_audio": {
-        "name": "Audio della chiamata",
-        "state": {
-          "none": "Nessun audio",
-          "no_rx": "Nessuna ricezione (una sola direzione)",
-          "no_tx": "Nessun invio (una sola direzione)",
-          "bidirectional": "Bidirezionale"
-        }
-      },
-      "last_call_reason": {
-        "name": "Motivo ultima chiusura"
       }
     },
     "binary_sensor": {
       "call_active": {
         "name": "Chiamata attiva"
-      },
-      "audio_bidirectional": {
-        "name": "Audio bidirezionale"
       }
     },
     "switch": {
@@ -183,7 +151,6 @@
             "state": {
               "incoming": "Chiamata in arrivo",
               "connected": "Chiamata connessa",
-              "playback_done": "Riproduzione terminata",
               "dtmf": "Tasto DTMF",
               "ended": "Chiamata terminata",
               "recording_started": "Registrazione avviata",
@@ -202,7 +169,7 @@
       "fields": {
         "number": {
           "name": "Numero",
-          "description": "Numero o URI SIP da chiamare (per esempio 100 oppure sip:100@freepbx)."
+          "description": "Interno o URI SIP da chiamare. Vuoto = chiama il posto esterno impostato nelle opzioni."
         },
         "ring_timeout": {
           "name": "Durata dello squillo",
@@ -236,21 +203,7 @@
     },
     "open_door": {
       "name": "Apri porta",
-      "description": "Apre la porta senza chiamare (comando BPT OPEN_DOOR).",
-      "fields": {
-        "src_addr": {
-          "name": "Indirizzo mittente",
-          "description": "Indirizzo BPT del mittente (hex). Se vuoto usa l'opzione."
-        },
-        "dst_addr": {
-          "name": "Indirizzo porta",
-          "description": "Indirizzo BPT della porta (hex). Se vuoto usa l'opzione."
-        },
-        "target": {
-          "name": "Posto esterno",
-          "description": "Utente SIP del posto esterno. Se vuoto usa l'opzione."
-        }
-      }
+      "description": "Apre la porta del posto esterno."
     }
   },
   "issues": {
@@ -269,16 +222,10 @@
         "g711_only_pcma_first": "Solo G.711 (PCMA → PCMU)"
       }
     },
-    "recording_format": {
-      "options": {
-        "video": "Audio e video (.mp4)",
-        "audio": "Solo audio (.wav)"
-      }
-    },
     "door_method": {
       "options": {
-        "message": "Messaggio BPT OPEN_DOOR (senza chiamare)",
-        "dtmf": "Chiamata e codice DTMF"
+        "message": "SIP MESSAGE (BPT)",
+        "dtmf": "Chiamata+DTMF (Universale)"
       }
     }
   }

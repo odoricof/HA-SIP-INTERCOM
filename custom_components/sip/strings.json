@@ -64,30 +64,25 @@
         "data": {
           "notify_enabled": "Phone notification on incoming call",
           "notify_path": "Page opened by Answer (e.g. /lovelace/intercom)",
-          "notify_exclude": "Phones not to notify",
+          "notify_exclude": "Phones excluded from notifications",
           "codec_preference": "Codec preference",
-          "recording_format": "Recording format",
           "recording_folder": "Recordings folder",
           "recording_retention_days": "Keep recordings for (days)",
-          "door_target": "Door opener: outdoor station SIP user",
-          "door_src_addr": "Door opener: sender address (hex)",
-          "door_dst_addr": "Door opener: door address (hex)",
-          "door_method": "Door opener: method",
-          "door_dtmf": "Door opener: DTMF fallback code"
+          "door_target": "Outdoor station SIP user",
+          "door_name": "Outdoor station name",
+          "door_method": "Door opener method",
+          "door_dtmf": "Door opener DTMF code"
         },
         "data_description": {
-          "notify_enabled": "Send a high-priority notification with Answer and Decline buttons to every phone with the Home Assistant app.",
-          "notify_path": "Dashboard page with the SIP card. Tapping Answer on the notification opens it.",
-          "notify_exclude": "Phones that must not receive the incoming call notification.",
-          "codec_preference": "Choose which audio codecs are offered and in what order. If calls have one-way audio (for example on a FRITZ!Box negotiating G.722), pick a G.711-only preset. Saving reloads the account.",
-          "recording_format": "Format of the automatic recordings, made while the Record calls switch is on: audio and video (.mp4) or audio only (.wav). Every call is recorded from the first ring until it ends.",
-          "recording_folder": "Folder of the automatic recordings. A relative name goes under the local media folder (e.g. intercom → /media/intercom), so the recordings show up in Media.",
-          "recording_retention_days": "Automatic recordings older than this are deleted (checked every 6 hours). 0 keeps them forever. Other files in the folder are never deleted.",
-          "door_target": "SIP user the OPEN_DOOR message is sent to (the outdoor station). Leave the defaults if they match your BPT system.",
-          "door_src_addr": "BPT address of the sender, as seen in your intercom's traffic. Hex, e.g. 00e70100.",
-          "door_dst_addr": "BPT address of the door (outdoor station). Hex, e.g. 00e00000.",
-          "door_method": "How the key button opens the door. Message = BPT OPEN_DOOR command (no call); DTMF = call the outdoor station and send a code.",
-          "door_dtmf": "DTMF code sent during the call. Used as a fallback when the OPEN_DOOR message is not accepted, and as the only method in DTMF mode. Leave empty for no fallback."
+          "notify_enabled": "Alerts the phones with the Home Assistant app, with Answer and Decline buttons.",
+          "notify_path": "Dashboard page with the intercom card.",
+          "codec_preference": "Leave Automatic. If the audio works in one direction only, try G.711 only.",
+          "recording_folder": "Inside the Home Assistant Media folder.",
+          "recording_retention_days": "Older ones are deleted. 0 = keep forever.",
+          "door_target": "Used for the live view and the door opener.",
+          "door_name": "Shown instead of the number. Empty = show the number.",
+          "door_method": "How the door opener command is sent.",
+          "door_dtmf": "Code sent during the call to open the door."
         }
       }
     }
@@ -98,15 +93,6 @@
     },
     "target_not_loaded": {
       "message": "The SIP service target does not match a loaded SIP account."
-    },
-    "not_in_call": {
-      "message": "Cannot play media: the SIP line is not in an active call."
-    },
-    "media_source_resolve_failed": {
-      "message": "Failed to resolve media source {media_id}: {error}"
-    },
-    "media_url_prepare_failed": {
-      "message": "Failed to prepare media URL {url}: {error}"
     }
   },
   "entity": {
@@ -126,29 +112,11 @@
           "incoming": "Incoming",
           "outgoing": "Outgoing"
         }
-      },
-      "negotiated_codec": {
-        "name": "Negotiated Codec"
-      },
-      "call_audio": {
-        "name": "Call Audio",
-        "state": {
-          "none": "No media",
-          "no_rx": "No receive (one-way)",
-          "no_tx": "No send (one-way)",
-          "bidirectional": "Bidirectional"
-        }
-      },
-      "last_call_reason": {
-        "name": "Last Call Reason"
       }
     },
     "binary_sensor": {
       "call_active": {
         "name": "Call Active"
-      },
-      "audio_bidirectional": {
-        "name": "Bidirectional Audio"
       }
     },
     "switch": {
@@ -183,7 +151,6 @@
             "state": {
               "incoming": "Incoming Call",
               "connected": "Call Connected",
-              "playback_done": "Playback Finished",
               "dtmf": "DTMF Keypress",
               "ended": "Call Ended",
               "recording_started": "Recording Started",
@@ -202,7 +169,7 @@
       "fields": {
         "number": {
           "name": "Number",
-          "description": "SIP target number or URI to dial (e.g. 100 or sip:100@freepbx)."
+          "description": "Extension or SIP URI to dial. Leave empty to call the outdoor station from the options."
         },
         "ring_timeout": {
           "name": "Ring timeout",
@@ -236,21 +203,7 @@
     },
     "open_door": {
       "name": "Open door",
-      "description": "Open the door without calling (BPT OPEN_DOOR message).",
-      "fields": {
-        "src_addr": {
-          "name": "Sender address",
-          "description": "Sender BPT address (hex). Defaults to the option."
-        },
-        "dst_addr": {
-          "name": "Door address",
-          "description": "Door BPT address (hex). Defaults to the option."
-        },
-        "target": {
-          "name": "Outdoor station",
-          "description": "SIP user of the outdoor station. Defaults to the option."
-        }
-      }
+      "description": "Opens the door of the outdoor station."
     }
   },
   "issues": {
@@ -269,16 +222,10 @@
         "g711_only_pcma_first": "G.711 only (PCMA → PCMU)"
       }
     },
-    "recording_format": {
-      "options": {
-        "video": "Audio and video (.mp4)",
-        "audio": "Audio only (.wav)"
-      }
-    },
     "door_method": {
       "options": {
-        "message": "BPT OPEN_DOOR message (no call)",
-        "dtmf": "Call and DTMF code"
+        "message": "SIP MESSAGE (BPT)",
+        "dtmf": "Call+DTMF (Universal)"
       }
     }
   }

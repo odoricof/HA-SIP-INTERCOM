@@ -7,8 +7,7 @@ telefoni sanno riprodurre insieme al video MP4.
 
 Tutto il lavoro sul file avviene in un thread separato: le funzioni chiamate dal
 flusso RTP (``write`` e ``on_video``) mettono solo i dati in coda, cosi' la
-chiamata non rallenta mai.  Serve PyAV (``av``); senza, resta la registrazione
-in WAV del solo audio.
+chiamata non rallenta mai.  Serve PyAV (``av``).
 
 Nessun import di Home Assistant.
 """

@@ -26,7 +26,6 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.service import async_extract_config_entry_ids
 
-from .assist_user import remove_assist_user
 from .call_notify import CallNotifier
 from .const import (
     CONF_CALLER_ID,
@@ -44,13 +43,15 @@ from .const import (
     DEFAULT_USE_OBSERVED_ADDRESS,
     CONF_MAX_CALL_DURATION,
     CONF_CODEC_PREFERENCE,
-    CONF_RECORDING_FORMAT,
+    CONF_DOOR_NAME,
+    CONF_DOOR_TARGET,
     CONF_RECORDING_FOLDER,
     CONF_RECORDING_RETENTION_DAYS,
     DEFAULT_CODEC_PREFERENCE,
-    DEFAULT_RECORDING_FORMAT,
+    DEFAULT_DOOR_TARGET,
     DEFAULT_RECORDING_FOLDER,
     DEFAULT_RECORDING_RETENTION_DAYS,
+    MIN_WATCH_RECORDING_SECONDS,
     DEFAULT_MEDIA_TIMEOUT,
     DEFAULT_MAX_CALL_DURATION,
     DOMAIN,
@@ -58,7 +59,6 @@ from .const import (
     EVENT_SIP_CALL_ENDED,
     EVENT_SIP_DTMF_DIGIT,
     EVENT_SIP_INCOMING_CALL,
-    EVENT_SIP_PLAYBACK_DONE,
     EVENT_SIP_REGISTERED,
     EVENT_SIP_RECORDING_STARTED,
     EVENT_SIP_RECORDING_STOPPED,
@@ -71,7 +71,6 @@ from .recording import (
     close_recorder_slot,
     default_recording_dir,
     delete_old_recordings,
-    is_video_recording,
     RecordingPathError,
     resolve_recording_path,
     validate_recording_target,
@@ -83,7 +82,12 @@ from .repairs import (
 )
 from .sip_client.sip_client import SipCallbacks, SipClient, SipConfig, SipState
 from .sip_client.trace import mask_number
-from .websocket_api import async_register_webrtc
+from .websocket_api import (
+    async_register_webrtc,
+    claim_line,
+    line_busy_for,
+    release_line,
+)
 
 def _recording_extra_roots(hass: HomeAssistant) -> list[str]:
     """Configured recording roots; pure, no filesystem access."""
@@ -104,6 +108,19 @@ def _fire_recording_stopped(hass: HomeAssistant, entry_id: str, data: dict) -> N
     )
 
 
+async def _delete_recording_file(hass: HomeAssistant, path: str) -> None:
+    """Cancella un file di registrazione fuori dal loop; ignora se gia' assente."""
+    import os
+
+    def _remove() -> None:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+    await hass.async_add_executor_job(_remove)
+
+
 def _detach_recorder(client: SipClient, recorder: Any) -> None:
     """Stop feeding a recorder with the call audio and video."""
     client.remove_sink(recorder)
@@ -117,12 +134,11 @@ async def async_start_recording(
 ) -> bool:
     """Start recording the call of one account to ``target_file``.
 
-    ``.mp4`` records audio and video, ``.wav`` the audio only. A recording
+    The file is an ``.mp4`` with audio and video. A recording
     already running for the account is closed first. Returns False when the
     file is not allowed or MP4 recording is not available.
     """
     from .av_recorder import AvRecorderSink, av_available
-    from .sip_client.audio import WavRecorderSink
 
     client: SipClient = data["client"]
     base_dir = default_recording_dir(hass.config.media_dirs, hass.config.path())
@@ -140,12 +156,8 @@ async def async_start_recording(
         LOGGER.error("%s", err)
         return False
 
-    video = is_video_recording(target_file)
-    if video and not av_available():
-        LOGGER.error(
-            "Recording %s needs PyAV (av) for MP4; use a .wav file for audio only",
-            target_file,
-        )
+    if not av_available():
+        LOGGER.error("Recording %s needs PyAV (av)", target_file)
         return False
 
     old = close_recorder_slot(data)
@@ -154,19 +166,16 @@ async def async_start_recording(
         await old.wait_closed()
         _fire_recording_stopped(hass, entry_id, data)
 
-    if video:
-        # .mp4: audio and the call video (H.264 copied as is).
-        recorder = AvRecorderSink(
-            target_file,
-            sample_rate=client.codec.sample_rate,
-            video=client.config.video,
-        )
-        client.add_sink(recorder)
-        client.add_video_sink(recorder.on_video)
-    else:
-        recorder = WavRecorderSink(target_file, sample_rate=client.codec.sample_rate)
-        client.add_sink(recorder)
+    # Audio and the call video (H.264 copied as is).
+    recorder = AvRecorderSink(
+        target_file,
+        sample_rate=client.codec.sample_rate,
+        video=client.config.video,
+    )
+    client.add_sink(recorder)
+    client.add_video_sink(recorder.on_video)
     data["recorder"] = recorder
+    data["recording_file"] = target_file
     rec_data = {
         "sip_account": data["config"].username,
         "recording_file": target_file,
@@ -222,76 +231,28 @@ PLATFORMS = [
     Platform.BUTTON,
 ]
 
-CONTACT_REFRESH_INTERVAL = datetime.timedelta(seconds=5)
 RECORDING_CLEANUP_INTERVAL = datetime.timedelta(hours=6)
 
 
-def load_contacts(hass: HomeAssistant) -> dict[str, Any] | None:
-    """Load contacts from the JSON file.
+def party_name(entry: ConfigEntry, number: str) -> str:
+    """Nome da mostrare per un numero.
 
-    Returns ``{}`` when the file does not exist and ``None`` when it exists
-    but cannot be read or is not a JSON object (e.g. a half-written save),
-    so callers can keep the previous cache instead of wiping it.
+    Il posto esterno ha il nome scelto nelle opzioni; per ogni altro numero (o
+    se il nome e' vuoto) si mostra il numero.
     """
-    import json
-    import os
-
-    config_dir = hass.config.path()
-    contacts_file = os.path.join(config_dir, "sip_contacts.json")
-    if not os.path.exists(contacts_file):
-        return {}
-    try:
-        with open(contacts_file, encoding="utf-8") as f:
-            data = json.load(f)
-    except Exception as err:  # noqa: BLE001
-        LOGGER.debug("Could not read %s: %s", contacts_file, err)
-        return None
-    if not isinstance(data, dict):
-        LOGGER.debug("%s is not a JSON object", contacts_file)
-        return None
-    return data
-
-
-def get_contact_info_from_cache(
-    contacts: dict[str, Any], number: str
-) -> tuple[str, bool]:
-    """Look up friendly name and auto-answer settings from cached contacts."""
-    info = contacts.get(str(number))
-    if isinstance(info, dict):
-        return info.get("name", number), info.get("auto_answer", False)
-    elif isinstance(info, str):
-        return info, False
-    return number, False
-
-
-async def async_refresh_contacts(
-    hass: HomeAssistant, runtime_data: dict[str, Any]
-) -> None:
-    """Reload contacts outside the event loop and replace the shared cache.
-
-    A file that is momentarily unreadable (an editor mid-save, invalid JSON)
-    leaves the last good cache in place; only a deleted file empties it.
-    """
-    contacts = await hass.async_add_executor_job(load_contacts, hass)
-    if contacts is None:
-        # Warn once per outage; the periodic refresh would otherwise repeat
-        # this every few seconds until the file is fixed.
-        if not runtime_data.get("contacts_stale"):
-            LOGGER.warning(
-                "sip_contacts.json could not be parsed; keeping the previous contacts"
-            )
-            runtime_data["contacts_stale"] = True
-        return
-    if runtime_data.pop("contacts_stale", False):
-        LOGGER.info("sip_contacts.json loaded again")
-    runtime_data["contacts"] = contacts
+    name = str(entry.options.get(CONF_DOOR_NAME) or "").strip()
+    station = str(entry.options.get(CONF_DOOR_TARGET, DEFAULT_DOOR_TARGET)).strip()
+    if name and str(number).strip() == station:
+        return name
+    return number
 
 
 # Service Schemas
 SERVICE_DIAL_SCHEMA = cv.make_entity_service_schema(
     {
-        vol.Required("number"): cv.string,
+        vol.Optional("number"): cv.string,
         vol.Optional("ring_timeout"): cv.positive_int,
+        vol.Optional("owner"): cv.string,
     }
 )
 
@@ -301,7 +262,11 @@ SERVICE_HANGUP_SCHEMA = cv.make_entity_service_schema(
     }
 )
 
-SERVICE_ANSWER_SCHEMA = cv.make_entity_service_schema({})
+SERVICE_ANSWER_SCHEMA = cv.make_entity_service_schema(
+    {
+        vol.Optional("owner"): cv.string,
+    }
+)
 
 SERVICE_SEND_DTMF_SCHEMA = cv.make_entity_service_schema(
     {
@@ -311,9 +276,7 @@ SERVICE_SEND_DTMF_SCHEMA = cv.make_entity_service_schema(
 
 SERVICE_OPEN_DOOR_SCHEMA = cv.make_entity_service_schema(
     {
-        vol.Optional("src_addr"): cv.string,
-        vol.Optional("dst_addr"): cv.string,
-        vol.Optional("target"): cv.string,
+        vol.Optional("owner"): cv.string,
     }
 )
 
@@ -349,16 +312,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ),
     )
 
-    # Load contacts asynchronously from file to avoid blocking event loop on startup
-    contacts = await hass.async_add_executor_job(load_contacts, hass)
-    if contacts is None:
-        LOGGER.warning(
-            "sip_contacts.json could not be parsed; starting without contacts"
-        )
-        contacts = {}
-    # Older versions created a system user for the phone-line Assist.
-    await remove_assist_user(hass, entry)
-
     entry.runtime_data = {
         "client": None,
         "state": SipState.IDLE,
@@ -372,20 +325,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "call_status": "missed",
         "last_register_failed": None,
         "last_registered_at": None,
-        "contacts": contacts,
         "call_number": "",
         # "Record calls" switch (restored by the switch entity).
         "record_enabled": False,
+        # Gettone della card che tiene la "linea" (None = libera).
+        "line_owner": None,
     }
 
     await async_register_webrtc(hass)
-
-    async def refresh_contacts(_now=None) -> None:
-        await async_refresh_contacts(hass, entry.runtime_data)
-
-    entry.async_on_unload(
-        async_track_time_interval(hass, refresh_contacts, CONTACT_REFRESH_INTERVAL)
-    )
 
     def fire_sip_event(
         event_type: str, extra_data: dict[str, Any] | None = None
@@ -406,11 +353,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             hass, f"{DOMAIN}_event_{entry.entry_id}", event_type, extra_data
         )
 
-    # Automatic recording of every call ("Record calls" switch, format from the
-    # options) and clean-up of the old recordings.
-    record_video = (
-        entry.options.get(CONF_RECORDING_FORMAT, DEFAULT_RECORDING_FORMAT) != "audio"
-    )
+    # Automatic recording of every call ("Record calls" switch) and clean-up of
+    # the old recordings.
     retention_days = int(
         entry.options.get(
             CONF_RECORDING_RETENTION_DAYS, DEFAULT_RECORDING_RETENTION_DAYS
@@ -425,7 +369,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         import os
 
         name = auto_recording_name(
-            datetime.datetime.now(), incoming, number, record_video
+            datetime.datetime.now(), incoming, number
         )
         target = os.path.join(_auto_recording_folder(hass, entry), name)
         hass.async_create_task(
@@ -440,7 +384,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             # Same rules as a recording: never outside the allowed folders.
             await hass.async_add_executor_job(
                 validate_recording_target,
-                f"{folder}/check.wav",
+                f"{folder}/check.mp4",
                 folder,
                 hass.config.config_dir,
                 _recording_extra_roots(hass),
@@ -536,9 +480,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             "[%s] Incoming call from %s", sip_config.username, mask_number(caller)
         )
 
-        caller_name, auto_answer = get_contact_info_from_cache(
-            entry.runtime_data.get("contacts", {}), caller
-        )
+        caller_name = party_name(entry, caller)
         entry.runtime_data["last_caller"] = caller_name
         entry.runtime_data["call_number"] = caller
 
@@ -548,9 +490,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         entry.runtime_data["call_direction"] = "incoming"
         if client.dnd:
             entry.runtime_data["call_status"] = "rejected"
-        elif auto_answer:
-            entry.runtime_data["call_status"] = "answered"
-            entry.runtime_data["call_connect_time"] = time.time()
         else:
             entry.runtime_data["call_status"] = "missed"
 
@@ -564,8 +503,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 "sip_display_name": client.last_caller_id_name,
             },
         )
-        # Alert the phones (not when do-not-disturb is on or it auto-answers).
-        if not client.dnd and not auto_answer:
+        # Alert the phones (not when do-not-disturb is on).
+        if not client.dnd:
             hass.async_create_task(notifier.async_notify_incoming(caller_name))
         # Record from the first ring (the video preview is included).
         if not client.dnd:
@@ -591,12 +530,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         connect_time = entry.runtime_data.get("call_connect_time")
         direction = entry.runtime_data.get("call_direction")
         status = entry.runtime_data.get("call_status", "missed")
+        # Durata della sessione connessa (per scartare gli "Attiva video" brevi).
+        connected_seconds = int(time.time() - connect_time) if connect_time else 0
 
         if start_time and direction:
             caller_num = entry.runtime_data.get("call_number", "Unknown")
-            caller_name, _ = get_contact_info_from_cache(
-                entry.runtime_data.get("contacts", {}), caller_num
-            )
+            caller_name = party_name(entry, caller_num)
 
             duration = 0
             if connect_time:
@@ -626,15 +565,36 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             entry.runtime_data["call_number"] = ""
 
         fire_sip_event(EVENT_SIP_CALL_ENDED, {"reason": reason})
+        # La chiamata e' finita: libera la linea per gli altri dispositivi.
+        release_line(hass, entry.entry_id, entry.runtime_data)
         hass.async_create_task(notifier.async_clear())
         recorder = close_recorder_slot(entry.runtime_data)
         client.clear_sinks()
         if recorder is not None:
             entry_id = entry.entry_id
+            recording_file = entry.runtime_data.get("recording_file")
+            # Scarta le registrazioni di "Attiva video" (chiamata in uscita) troppo
+            # brevi: aprendo l'app/card e chiudendo subito resterebbe un file di
+            # pochi secondi inutile. Le chiamate in arrivo si salvano sempre.
+            discard_short = (
+                direction == "outgoing"
+                and connected_seconds < MIN_WATCH_RECORDING_SECONDS
+                and bool(recording_file)
+            )
 
             async def _finish_recording() -> None:
                 await recorder.wait_closed()
                 _fire_recording_stopped(hass, entry_id, entry.runtime_data)
+                if discard_short:
+                    await _delete_recording_file(hass, recording_file)
+                    LOGGER.info(
+                        "[%s] Registrazione 'Attiva video' di %ss scartata "
+                        "(sotto i %ss): %s",
+                        sip_config.username,
+                        connected_seconds,
+                        MIN_WATCH_RECORDING_SECONDS,
+                        recording_file,
+                    )
 
             hass.async_create_task(_finish_recording())
         async_dispatcher_send(hass, f"{DOMAIN}_state_update_{entry.entry_id}")
@@ -643,18 +603,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     def on_dtmf(digit: str) -> None:
         LOGGER.debug("[%s] DTMF digit received: %s", sip_config.username, digit)
         fire_sip_event(EVENT_SIP_DTMF_DIGIT, {"digit": digit})
-
-    @callback
-    def on_playback_done() -> None:
-        LOGGER.debug("[%s] Audio playback done", sip_config.username)
-        fire_sip_event(EVENT_SIP_PLAYBACK_DONE)
-
-    @callback
-    def on_playback_error(reason: str) -> None:
-        LOGGER.warning("[%s] Audio playback failed: %s", sip_config.username, reason)
-        # Fire playback_done with an ``error`` so automations that wait for it
-        # (answer -> speak -> hang up) do not leave the call open.
-        fire_sip_event(EVENT_SIP_PLAYBACK_DONE, {"error": reason})
 
     @callback
     def on_codec_change(codec) -> None:
@@ -676,8 +624,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         on_call_connected=on_call_connected,
         on_call_ended=on_call_ended,
         on_dtmf=on_dtmf,
-        on_playback_done=on_playback_done,
-        on_playback_error=on_playback_error,
         on_codec_change=on_codec_change,
     )
 
@@ -686,9 +632,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # Phone notifications; "Decline" on the phone hangs up with 603 Decline.
     notifier = CallNotifier(hass, entry, lambda: client.hangup(sip_code=603))
     entry.async_on_unload(notifier.async_start())
-    client.auto_answer_checker = lambda num: get_contact_info_from_cache(
-        entry.runtime_data.get("contacts", {}), num
-    )[1]
 
     # Start the SIP client in a background task
     async def start_client() -> None:
@@ -783,12 +726,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return unload_ok
 
 
-async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Delete the old Assist system user, if this account still has one."""
-    LOGGER.info("Removing SIP account %s", entry.data.get(CONF_USERNAME))
-    await remove_assist_user(hass, entry)
-
-
 async def async_register_services(hass: HomeAssistant) -> None:
     """Register services for the SIP integration."""
     if hass.services.has_service(DOMAIN, "dial"):
@@ -876,31 +813,52 @@ async def async_register_services(hass: HomeAssistant) -> None:
         return matched_entries
 
     async def handle_dial(call: ServiceCall) -> None:
-        number = call.data["number"]
+        number = call.data.get("number")
         ring_timeout = call.data.get("ring_timeout")
 
         targets = await get_client_entries(call)
         if not targets:
             return
 
+        owner = call.data.get("owner") or ""
         for _entry_id, data in targets:
             client: SipClient = data["client"]
+
+            # Linea esclusiva: se la tiene un altro dispositivo, rifiuta.
+            if line_busy_for(data, owner):
+                raise ServiceValidationError(
+                    "Linea del videocitofono occupata da un altro dispositivo"
+                )
+
+            # Senza numero esplicito si chiama il posto esterno configurato
+            # (l'utente SIP dell'autoinserimento / apriporta).
+            entry = hass.config_entries.async_get_entry(_entry_id)
+            target = number
+            if not target:
+                target = (
+                    entry.options.get(CONF_DOOR_TARGET, DEFAULT_DOOR_TARGET)
+                    if entry
+                    else DEFAULT_DOOR_TARGET
+                )
+            if not target:
+                LOGGER.error("dial: no number and no outdoor station configured")
+                continue
+
+            # Videocitofono non collegato: la chiamata non partirebbe. Si esce
+            # prima di prenotare la linea, altrimenti nessuno la libererebbe.
+            if client.state in (SipState.IDLE, SipState.REGISTERING):
+                raise ServiceValidationError("Videocitofono non raggiungibile")
+            claim_line(hass, _entry_id, data, owner)
 
             # Track active call details
             data["call_start_time"] = time.time()
             data["call_connect_time"] = None
             data["call_direction"] = "outgoing"
             data["call_status"] = "canceled"
-            data["call_number"] = number
+            data["call_number"] = target
+            data["last_caller"] = party_name(entry, target) if entry else target
 
-            # Pick up any edits before resolving the callee's name.
-            await async_refresh_contacts(hass, data)
-            friendly_name, _ = get_contact_info_from_cache(
-                data.get("contacts", {}), number
-            )
-            data["last_caller"] = friendly_name
-
-            client.call(number, ring_timeout=ring_timeout)
+            client.call(target, ring_timeout=ring_timeout)
 
     async def handle_hangup(call: ServiceCall) -> None:
         sip_code = call.data.get("sip_code")
@@ -910,9 +868,22 @@ async def async_register_services(hass: HomeAssistant) -> None:
             client.hangup(sip_code=sip_code)
 
     async def handle_answer(call: ServiceCall) -> None:
+        owner = call.data.get("owner") or ""
         targets = await get_client_entries(call)
         for _entry_id, data in targets:
             client: SipClient = data["client"]
+            if line_busy_for(data, owner):
+                raise ServiceValidationError(
+                    "Linea del videocitofono occupata da un altro dispositivo"
+                )
+            # Si prenota la linea solo se c'e' davvero una chiamata: se ha gia'
+            # smesso di squillare nessuno la libererebbe.
+            if client.state in (
+                SipState.INCOMING,
+                SipState.ANSWERING,
+                SipState.IN_CALL,
+            ):
+                claim_line(hass, _entry_id, data, owner)
             client.answer()
 
     async def handle_send_dtmf(call: ServiceCall) -> None:
@@ -923,14 +894,16 @@ async def async_register_services(hass: HomeAssistant) -> None:
             client.send_dtmf(digits)
 
     async def handle_open_door(call: ServiceCall) -> None:
-        overrides = {
-            k: call.data[k]
-            for k in ("src_addr", "dst_addr", "target")
-            if k in call.data
-        }
+        owner = call.data.get("owner") or ""
         targets = await get_client_entries(call)
         for entry_id, data in targets:
-            await async_open_door_full(hass, entry_id, data, overrides)
+            # Niente apriporta mentre un altro dispositivo tiene la linea:
+            # non si apre senza aver visto chi e' il visitatore.
+            if line_busy_for(data, owner):
+                raise ServiceValidationError(
+                    "Linea del videocitofono occupata da un altro dispositivo"
+                )
+            await async_open_door_full(hass, entry_id, data)
 
     # Register all services
     hass.services.async_register(

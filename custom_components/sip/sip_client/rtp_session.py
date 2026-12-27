@@ -8,7 +8,7 @@ sample rate.
 Port of rtp_session.cpp. The audio I/O is fully decoupled:
 
 * received audio -> ``on_audio`` callback (an :class:`AudioSink` plugs in here)
-* transmitted audio <- :meth:`push_tx_audio` (an :class:`AudioSource` feeds here)
+* transmitted audio <- :meth:`push_tx_audio` (the browser microphone feeds here)
 
 When no TX audio is queued during an active call, comfort-silence frames are
 sent so the bidirectional stream / NAT mapping stays alive.
@@ -338,7 +338,7 @@ class RtpSession:
             del self._tx_buffer[:overflow]
 
     def flush_tx_buffer(self) -> None:
-        """Drop queued PCM not yet sent (e.g. after barge-in)."""
+        """Drop queued PCM not yet sent (e.g. when TX is paused)."""
         self._tx_buffer.clear()
 
     def _clear_dtmf_tx(self) -> None:
@@ -354,13 +354,6 @@ class RtpSession:
             _LOGGER.warning("Remote did not offer telephone-event; DTMF dropped")
             return
         self._dtmf_queue.extend(digits)
-
-    def tx_idle(self) -> bool:
-        return (
-            len(self._tx_buffer) < self._pcm_frame_bytes
-            and not self._dtmf_queue
-            and not self._dtmf_active
-        )
 
     # -- packet building ------------------------------------------------
     def _rtp_header(self, marker: bool, pt: int, timestamp: int) -> bytes:
@@ -649,7 +642,7 @@ class RtpSession:
             if marker or timestamp != self._rx_dtmf_timestamp:
                 self._rx_dtmf_timestamp = timestamp
                 # Events above 15 (hook flash and up) are not DTMF digits;
-                # passing them on would hand IVR menus a bogus keypress.
+                # passing them on would report a bogus keypress.
                 c = _dtmf_event_to_char(data[header_len])
                 if c is not None and self.on_dtmf is not None:
                     self.on_dtmf(c)

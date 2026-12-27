@@ -49,7 +49,7 @@ _WATCH_INTERVAL = 0.5
 # Video: fotogrammi in attesa di decodifica, larghezza massima e immagini al secondo.
 _VIDEO_QUEUE = 400
 _VIDEO_MAX_WIDTH = 640
-_VIDEO_FPS = 5.0
+_VIDEO_FPS = 15.0
 VIDEO_MODES = ("h264", "jpeg")
 _KEYFRAME_REQUEST_INTERVAL = 1.0
 

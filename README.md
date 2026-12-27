@@ -26,13 +26,20 @@ through the same address you already use to reach Home Assistant.
 - Automatic call recording, turned on and off with the **Record calls**
   switch: every call is recorded from the first ring (the video preview is
   included) until it ends, as `.mp4` with audio and video (the H.264 video is
-  copied as is, the audio is stored as AAC) or as `.wav` with the audio only.
+  copied as is, the audio is stored as AAC).
   Old recordings are deleted after a set number of days.
 - Door opener without calling, for BPT/CAME intercoms: a single SIP MESSAGE
   (`OPEN_DOOR`) sent over the local network, so it works even with no internet.
   Available as an **Open door** button entity, the `sip.open_door` action and
-  the card's key button, with an automatic fallback to call + DTMF.
-- Lovelace card `custom:sip-webrtc-card` (registered automatically).
+  the card's key button. A call with a DTMF code is supported too.
+- Lovelace card `custom:sip-webrtc-card` (registered automatically), with a
+  visual editor and a built-in player for the recorded calls.
+- One device at a time: while a phone or browser is using the line, the other
+  cards show "Occupato" (busy) and their buttons are disabled.
+- A name of your choice instead of the number of the outdoor station, in the
+  card, the notifications and the call history.
+- **Do Not Disturb** switch: incoming calls are refused at once, with no
+  ringing, notification or recording.
 - Actions: `sip.dial`, `sip.answer`, `sip.hangup`, `sip.send_dtmf`,
   `sip.open_door`.
 
@@ -46,8 +53,6 @@ or not. Turning it off during a call stops that recording.
 The integration options (**Settings → Devices & services → SIP → Configure**)
 set how:
 
-- **Recording format**: audio and video (`.mp4`, default) or audio only
-  (`.wav`).
 - **Recordings folder**: `intercom` by default, i.e. `/media/intercom`, so the
   recordings show up in **Media**.
 - **Keep recordings for**: 30 days by default; older recordings are deleted
@@ -69,20 +74,20 @@ call and no internet needed. The integration sends the same message with the
 Everything is set in the integration options (**Settings → Devices & services →
 SIP → Configure**):
 
-- **Door opener: method** — *Message* (BPT `OPEN_DOOR`, no call) or *Call and
-  DTMF code*.
-- **Door opener: outdoor station SIP user** — who the message is sent to, and
-  the number called in DTMF mode (e.g. `00800000000`).
-- **Door opener: sender address (hex)** — the `src_addr`, e.g. `00e70100`.
-- **Door opener: door address (hex)** — the `dst_addr`, e.g. `00e00000`.
-- **Door opener: DTMF fallback code** — the code sent during a call. Used as a
-  fallback when the `OPEN_DOOR` message is refused, and as the only method in
-  DTMF mode. Leave empty for no fallback.
+- **Outdoor station SIP user** — the SIP user of the outdoor station. It is
+  called for the live view (the key "view" button) and is the one the door
+  command is sent to.
+- **Door opener method** — *SIP MESSAGE (BPT)*, i.e. the BPT `OPEN_DOOR`
+  command without calling, or *Call+DTMF (Universal)*.
+- **Door opener DTMF code** — the code sent during the call to open the door.
+  With the *SIP MESSAGE* method it is used only if the intercom refuses the
+  message or does not reply; leave it empty if your intercom does not need it.
 
-Find the addresses by watching the traffic of your own intercom or app; the
-defaults are the values captured on one system, so change them to match yours.
-The **Open door** button, the `sip.open_door` action and the card's key button
-all run the same logic and report the real outcome.
+The BPT addresses of the command are fixed in the code (`door.py`), taken from
+the captured traffic; change them there for a different system. The **Open
+door** button, the `sip.open_door` action and the card's key button all run the
+same logic. The intercom confirms the message; a DTMF code has no confirmation,
+so in that case "door open" only means that the code was sent.
 
 ## Requirements
 
@@ -108,23 +113,43 @@ Assistant configuration and restart.
 **Settings → Devices & services → Add integration → SIP**, then enter the SIP
 server, user name and password of the intercom account.
 
+Then open **Configure** on the integration to set the phone notifications, the
+recordings, the audio codecs and the outdoor station: its SIP user, the **name**
+shown instead of the number (leave it empty to show the number) and the door
+opener. The name is shown when the number of the caller is the same as the SIP
+user of the outdoor station.
+
 ## Card
+
+Add the card from the dashboard editor (**SIP WebRTC**): every option can be set
+there. With a single intercom no option is needed, the card finds it by itself:
 
 ```yaml
 type: custom:sip-webrtc-card
-entry_id: <SIP config entry id>      # required
-media_player: media_player.xxx        # required, the SIP line
-name: Intercom                        # optional
-number: "100"                         # optional, number dialled by "Call"
-video: true                           # optional, show the call video
-fps: 5                                # optional, JPEG fallback images per second (1-25)
-video_mode: auto                      # optional: auto, h264 or jpeg
-ring: true                            # optional, ringtone in the browser
-popup: true                           # optional, open the card page on incoming calls
-preview: true                         # optional, video preview while ringing
-dtmf:                                 # optional, quick DTMF buttons
-  - { label: Open, digits: "#" }
 ```
+
+All the options are optional:
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `media_player` | automatic | The SIP line; needed only with more than one intercom |
+| `entry_id` | automatic | SIP config entry id, normally read from the media player |
+| `name` | `Videocitofono` | Card title |
+| `number` | outdoor station | Number called by the view button |
+| `width` | `100` | Card width in percent (10-100); video and buttons scale together |
+| `align` | `center` | `center`, `left` or `right`, when the width is below 100 |
+| `video` | `true` | Show the call video; `false` for audio only |
+| `preview` | `true` | Video preview while ringing, before answering |
+| `ring` | `true` | Ringtone in the browser |
+| `popup` | `true` | Open the page with the card on incoming calls |
+| `auto_view` | `false` | Start the live view when the card is opened |
+| `recorder` | `true` | Show the player for the recorded calls |
+| `rec_folder` | `intercom` | Recordings folder inside the local media folder |
+| `video_mode` | `auto` | `auto`, `h264` or `jpeg` |
+| `fps` | `15` | Images per second (1-25), only for the JPEG fallback |
+
+If you change the recordings folder in the integration options, set the same one
+in `rec_folder`.
 
 ## Known limitations
 

@@ -48,24 +48,18 @@ from .const import (
     DEFAULT_USE_OBSERVED_ADDRESS,
     CODEC_PREFERENCE_OPTIONS,
     DEFAULT_CODEC_PREFERENCE,
-    CONF_DOOR_DST_ADDR,
     CONF_DOOR_DTMF,
     CONF_DOOR_METHOD,
-    CONF_DOOR_SRC_ADDR,
+    CONF_DOOR_NAME,
     CONF_DOOR_TARGET,
-    CONF_RECORDING_FORMAT,
     CONF_RECORDING_FOLDER,
     CONF_RECORDING_RETENTION_DAYS,
-    DEFAULT_DOOR_DST_ADDR,
     DEFAULT_DOOR_DTMF,
     DEFAULT_DOOR_METHOD,
-    DEFAULT_DOOR_SRC_ADDR,
     DEFAULT_DOOR_TARGET,
     DOOR_METHOD_OPTIONS,
-    DEFAULT_RECORDING_FORMAT,
     DEFAULT_RECORDING_FOLDER,
     DEFAULT_RECORDING_RETENTION_DAYS,
-    RECORDING_FORMAT_OPTIONS,
     DEFAULT_MEDIA_TIMEOUT,
     DEFAULT_MAX_CALL_DURATION,
 )
@@ -199,16 +193,6 @@ def _build_options_schema(
                 )
             ),
             vol.Optional(
-                CONF_RECORDING_FORMAT,
-                default=defaults.get(CONF_RECORDING_FORMAT, DEFAULT_RECORDING_FORMAT),
-            ): SelectSelector(
-                SelectSelectorConfig(
-                    options=list(RECORDING_FORMAT_OPTIONS),
-                    mode=SelectSelectorMode.DROPDOWN,
-                    translation_key=CONF_RECORDING_FORMAT,
-                )
-            ),
-            vol.Optional(
                 CONF_RECORDING_FOLDER,
                 default=defaults.get(CONF_RECORDING_FOLDER, DEFAULT_RECORDING_FOLDER),
             ): cv.string,
@@ -223,20 +207,16 @@ def _build_options_schema(
                     max=3650,
                     step=1,
                     mode=NumberSelectorMode.BOX,
-                    unit_of_measurement="d",
                 )
             ),
             vol.Optional(
                 CONF_DOOR_TARGET,
                 default=defaults.get(CONF_DOOR_TARGET, DEFAULT_DOOR_TARGET),
             ): cv.string,
+            # Valore suggerito (non predefinito), cosi' si puo' svuotare.
             vol.Optional(
-                CONF_DOOR_SRC_ADDR,
-                default=defaults.get(CONF_DOOR_SRC_ADDR, DEFAULT_DOOR_SRC_ADDR),
-            ): cv.string,
-            vol.Optional(
-                CONF_DOOR_DST_ADDR,
-                default=defaults.get(CONF_DOOR_DST_ADDR, DEFAULT_DOOR_DST_ADDR),
+                CONF_DOOR_NAME,
+                description={"suggested_value": defaults.get(CONF_DOOR_NAME, "")},
             ): cv.string,
             vol.Optional(
                 CONF_DOOR_METHOD,
@@ -248,9 +228,12 @@ def _build_options_schema(
                     translation_key=CONF_DOOR_METHOD,
                 )
             ),
+            # Valore suggerito (non predefinito), cosi' si puo' svuotare.
             vol.Optional(
                 CONF_DOOR_DTMF,
-                default=defaults.get(CONF_DOOR_DTMF, DEFAULT_DOOR_DTMF),
+                description={
+                    "suggested_value": defaults.get(CONF_DOOR_DTMF, DEFAULT_DOOR_DTMF)
+                },
             ): cv.string,
         }
     )

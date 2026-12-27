@@ -17,7 +17,6 @@ from .const import (
     EVENT_SIP_CALL_ENDED,
     EVENT_SIP_DTMF_DIGIT,
     EVENT_SIP_INCOMING_CALL,
-    EVENT_SIP_PLAYBACK_DONE,
     EVENT_SIP_RECORDING_STARTED,
     EVENT_SIP_RECORDING_STOPPED,
     EVENT_SIP_REGISTERED,
@@ -45,7 +44,6 @@ class SipTelephonyEventEntity(EventEntity):
     _attr_event_types = [
         "incoming",
         "connected",
-        "playback_done",
         "dtmf",
         "ended",
         "recording_started",
@@ -84,8 +82,6 @@ class SipTelephonyEventEntity(EventEntity):
             mapped_type = "incoming"
         elif event_type == EVENT_SIP_CALL_CONNECTED:
             mapped_type = "connected"
-        elif event_type == EVENT_SIP_PLAYBACK_DONE:
-            mapped_type = "playback_done"
         elif event_type == EVENT_SIP_DTMF_DIGIT:
             mapped_type = "dtmf"
         elif event_type == EVENT_SIP_CALL_ENDED:

@@ -23,9 +23,6 @@ class SipMessage:
     def header(self, name: str) -> str:
         return self.headers.get(name.lower(), "")
 
-    def has_header(self, name: str) -> bool:
-        return name.lower() in self.headers
-
 
 @dataclass
 class SdpInfo:

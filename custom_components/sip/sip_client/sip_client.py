@@ -21,7 +21,7 @@ from typing import Any, Callable, Coroutine
 from . import codecs
 from . import sip_message as sm
 from . import trace
-from .audio import AudioSink, AudioSource, NullSink, TeeSink
+from .audio import AudioSink, TeeSink
 from .rtp_session import RtpSession
 from .sip_auth import digest_response
 from .video import DEFAULT_VIDEO_PT, VideoRtpReceiver, VideoSink
@@ -80,11 +80,6 @@ class SipCallbacks:
     on_call_connected: Callable[[], None] | None = None
     on_call_ended: Callable[[str], None] | None = None
     on_dtmf: Callable[[str], None] | None = None
-    on_playback_done: Callable[[], None] | None = None
-    # The source failed (ffmpeg error, no audio, unreadable URL). Consumers
-    # waiting on on_playback_done must be released; the argument is the
-    # error text.
-    on_playback_error: Callable[[str], None] | None = None
     on_codec_change: Callable[[codecs.Codec], None] | None = None
 
 
@@ -94,7 +89,7 @@ _INFO_DTMF_TYPES = (
     "application/dtmf",
     "audio/telephone-event",
 )
-# How long stop() waits for cancelled sources / background work to finish.
+# How long stop() waits for background work to finish.
 _STOP_DRAIN_TIMEOUT_SEC = 3.0
 _DIALOG_STATES = frozenset(
     {
@@ -164,25 +159,11 @@ def _angle_uri(value: str) -> str:
 # §19.1.1). Match it as a whole parameter so ";lrx" or a userinfo "lr" is not
 # mistaken for one.
 _LOOSE_ROUTE_PARAM = re.compile(r";lr(?=[;=?]|$)", re.IGNORECASE)
-_URL_IN_TEXT = re.compile(r"https?://\S+", re.IGNORECASE)
 
 
 def _is_loose_route(route: str) -> bool:
     """Whether a Record-Route/Route field-value points at a loose router."""
     return bool(_LOOSE_ROUTE_PARAM.search(_angle_uri(route) or route.strip()))
-
-
-def _public_playback_error(err: BaseException) -> str:
-    """Short reason for bus/logbook callbacks; never include media URLs.
-
-    FFmpeg stderr (appended after ``: ``) can contain Home Assistant
-    ``/media`` URLs with ``authSig``. The full exception is already logged.
-    """
-    text = str(err).strip() or err.__class__.__name__
-    if text.startswith("ffmpeg "):
-        text = text.split(":", 1)[0].strip()
-    text = _URL_IN_TEXT.sub("<url>", text)
-    return text[:200]
 
 
 def _cseq_number(header: str) -> int:
@@ -399,14 +380,9 @@ class SipClient:
         self.rtp.media_timeout = float(self.config.media_timeout)
         self.rtp.on_media_timeout = self._on_media_timeout
         self.sink: AudioSink = TeeSink()
-        self._tx_source_task: asyncio.Task | None = None
-        # A cancelled source may still be cleaning up an ffmpeg subprocess.
-        # Keep it alive until that cleanup has actually completed.
-        self._tx_source_tasks: set[asyncio.Task] = set()
         # Fire-and-forget work (reconnect, media start/stop). The loop only
         # keeps weak references to tasks, so hold them until they finish.
         self._background_tasks: set[asyncio.Task] = set()
-        self._pending_source: AudioSource | None = None
         self._ring_timeout_handle: asyncio.TimerHandle | None = None
         self._max_duration_handle: asyncio.TimerHandle | None = None
         # INVITE retransmission (RFC 3261 over unreliable UDP)
@@ -414,7 +390,6 @@ class SipClient:
         self._invite_retx_handle: asyncio.TimerHandle | None = None
         self._invite_retx_count = 0
         self.dnd = False
-        self.auto_answer_checker: Callable[[str], bool] | None = None
 
     # ------------------------------------------------------------------
     @property
@@ -430,10 +405,6 @@ class SipClient:
     def early_media_active(self) -> bool:
         """Squilla e il video dell'anteprima e' gia' in arrivo (non ancora risposto)."""
         return self.state == SipState.INCOMING and self._early_media
-
-    @property
-    def media_playing(self) -> bool:
-        return self._tx_source_task is not None and not self._tx_source_task.done()
 
     @property
     def register_auth_failures(self) -> int:
@@ -460,12 +431,6 @@ class SipClient:
             self.sink.clear()
         else:
             self.sink = TeeSink()
-
-    def set_sink(self, sink: AudioSink) -> None:
-        """Replace the sink chain with ``sink`` (``NullSink`` clears it)."""
-        self.clear_sinks()
-        if not isinstance(sink, NullSink):
-            self.add_sink(sink)
 
     def diagnostics_snapshot(self) -> dict:
         """Runtime SIP/RTP state for the HA diagnostics download (no secrets)."""
@@ -547,11 +512,9 @@ class SipClient:
         self._set_state(SipState.IDLE)
 
     async def _drain_tasks(self, timeout: float = _STOP_DRAIN_TIMEOUT_SEC) -> None:
-        """Let cancelled sources finish their ffmpeg cleanup before the client
-        is discarded; whatever is still pending after ``timeout`` is cancelled."""
-        pending = {
-            t for t in self._tx_source_tasks | self._background_tasks if not t.done()
-        }
+        """Let background work finish before the client is discarded;
+        whatever is still pending after ``timeout`` is cancelled."""
+        pending = {t for t in self._background_tasks if not t.done()}
         if not pending:
             return
         _done, still_pending = await asyncio.wait(pending, timeout=timeout)
@@ -559,9 +522,8 @@ class SipClient:
             return
         for task in still_pending:
             task.cancel()
-        # The first cancel is often consumed by run(); ffmpeg cleanup then
-        # awaits proc.wait() / stderr in finally. Wait for that to finish
-        # so stop() does not drop the client while the task is still pending.
+        # Wait for the cancelled tasks to finish, so stop() does not drop the
+        # client while one is still pending.
         await asyncio.wait(still_pending, timeout=timeout)
 
     async def _reconnect(self) -> None:
@@ -573,12 +535,17 @@ class SipClient:
             if self._register_handle is not None:
                 self._register_handle.cancel()
                 self._register_handle = None
+            was_registered = self.registered
             self.registered = False
             self._reg_pending = False
             if self._transport is not None:
                 self._transport.close()
                 self._transport = None
             self._set_state(SipState.IDLE)
+            if was_registered:
+                # Il videocitofono non risponde piu': si avvisa, altrimenti la
+                # card continuerebbe a mostrare "Online".
+                self._register_failed("no response")
             if await self._open_socket():
                 self._reg_attempts = 0
                 self._do_register()
@@ -985,13 +952,11 @@ class SipClient:
     def call(
         self,
         number: str,
-        on_connect_source: AudioSource | None = None,
         ring_timeout: int | None = None,
     ) -> None:
         if self.state != SipState.REGISTERED:
             _LOGGER.warning("Cannot call in state %s", self.state)
             return
-        self._pending_source = on_connect_source
         self._outbound = True
         self._invite_auth_tried = False
         self._dialog_routes = []
@@ -1298,13 +1263,7 @@ class SipClient:
                 self._end_call("codec_mismatch")
                 return
 
-            async def _start_and_play():
-                await self._start_media()
-                if self._pending_source is not None:
-                    self.play_source(self._pending_source)
-                    self._pending_source = None
-
-            self._spawn(_start_and_play())
+            self._spawn(self._start_media())
             self._set_state(SipState.IN_CALL)
             _LOGGER.info("Call connected")
             self._emit("on_call_connected")
@@ -1382,11 +1341,6 @@ class SipClient:
             self.rtp.set_codec(self._codec)
             if old_codec.sample_rate != new_codec.sample_rate:
                 self.rtp.flush_tx_buffer()
-                if self._tx_source_task is not None:
-                    self._cancel_source()
-                    # Unblock Assist/IVR waiters; CancelledError skips the
-                    # normal on_playback_done at the end of _run_source.
-                    self._emit("on_playback_done")
             if in_dialog:
                 _LOGGER.info(
                     "Negotiated codec %s (pt=%s, %s Hz)",
@@ -1730,13 +1684,6 @@ class SipClient:
                     pass
             if alert_info and any(x in alert_info.lower() for x in ("answer", "auto")):
                 auto_answer = True
-
-            # Also check contact-based auto-answer rule
-            if not auto_answer and self.auto_answer_checker is not None:
-                try:
-                    auto_answer = self.auto_answer_checker(caller)
-                except Exception:
-                    pass
 
             if auto_answer:
                 _LOGGER.info(
@@ -2274,7 +2221,6 @@ class SipClient:
             await self._stop_media_unlocked()
 
     async def _stop_media_unlocked(self) -> None:
-        self._cancel_source()
         await self.rtp.stop()
         self._media_active = False
         self._media_owner = None
@@ -2287,56 +2233,6 @@ class SipClient:
 
     def _on_rx_dtmf(self, c: str) -> None:
         self._emit("on_dtmf", c)
-
-    # -- TX audio source (play file / TTS to the far end) ---------------
-    def play_source(self, source: AudioSource) -> None:
-        """Stream an :class:`AudioSource` into the call's TX path."""
-        if not self.in_call:
-            _LOGGER.warning("play_source ignored: not in call")
-            return
-        # Replacing a live source: the producer is paced ahead of RTP, so
-        # cancellation alone can leave up to the prebuffer window of the old
-        # source queued. PCM left over from an already-finished source is
-        # deliberately kept (stop_audio(flush=False) then play_source()).
-        self.stop_audio(flush=self.media_playing)
-        task = self._loop.create_task(self._run_source(source))
-        self._tx_source_task = task
-        self._tx_source_tasks.add(task)
-        task.add_done_callback(self._tx_source_tasks.discard)
-
-    def stop_audio(self, *, flush: bool = False) -> None:
-        """Stop the current TX audio source; optionally discard queued RTP PCM."""
-        self._cancel_source()
-        if flush:
-            self.rtp.flush_tx_buffer()
-
-    def _cancel_source(self) -> None:
-        if self._tx_source_task is not None:
-            self._tx_source_task.cancel()
-            self._tx_source_task = None
-
-    async def _run_source(self, source: AudioSource) -> None:
-        try:
-            configure = getattr(source, "configure", None)
-            if callable(configure):
-                configure(self._codec.sample_rate, self._codec.pcm_frame_bytes)
-            await source.run(self.rtp.push_tx_audio, lambda: self.in_call)
-            # Wait for queued audio to actually leave the RTP buffer before
-            # signalling completion, so a caller that hangs up on playback-done
-            # doesn't truncate the tail of the message.
-            for _ in range(500):  # safety cap (~10 s)
-                if not self.in_call or self.rtp.tx_idle():
-                    break
-                await asyncio.sleep(0.02)
-            self._emit("on_playback_done")
-        except asyncio.CancelledError:
-            raise
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.exception("Audio source error")
-            # Not on_playback_done: nothing finished playing. But IVR/Assist
-            # and "wait for playback then hang up" automations are blocked on
-            # completion, so give them a distinct signal to move on.
-            self._emit("on_playback_error", _public_playback_error(err))
 
     # -- packet dispatch ------------------------------------------------
     def _on_packet(self, data: bytes) -> None:

@@ -16,10 +16,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 
 from .const import (
-    CONF_DOOR_DST_ADDR,
     CONF_DOOR_DTMF,
     CONF_DOOR_METHOD,
-    CONF_DOOR_SRC_ADDR,
     CONF_DOOR_TARGET,
     DEFAULT_DOOR_DST_ADDR,
     DEFAULT_DOOR_DTMF,
@@ -96,10 +94,7 @@ def _opt(entry: ConfigEntry | None, key: str, default: str) -> str:
 
 
 async def async_open_door(
-    hass: HomeAssistant,
-    entry_id: str,
-    data: dict[str, Any],
-    overrides: dict[str, str] | None = None,
+    hass: HomeAssistant, entry_id: str, data: dict[str, Any]
 ) -> None:
     """Apre la porta col metodo configurato (OPEN_DOOR, poi ripiego DTMF).
 
@@ -107,12 +102,13 @@ async def async_open_door(
     pulsante segnalano l'esito reale.
     """
     entry = hass.config_entries.async_get_entry(entry_id)
-    ov = overrides or {}
-    method = ov.get("method") or _opt(entry, CONF_DOOR_METHOD, DEFAULT_DOOR_METHOD)
-    src = ov.get("src_addr") or _opt(entry, CONF_DOOR_SRC_ADDR, DEFAULT_DOOR_SRC_ADDR)
-    dst = ov.get("dst_addr") or _opt(entry, CONF_DOOR_DST_ADDR, DEFAULT_DOOR_DST_ADDR)
-    target = ov.get("target") or _opt(entry, CONF_DOOR_TARGET, DEFAULT_DOOR_TARGET)
-    code = ov.get("dtmf") or _opt(entry, CONF_DOOR_DTMF, DEFAULT_DOOR_DTMF)
+    method = _opt(entry, CONF_DOOR_METHOD, DEFAULT_DOOR_METHOD)
+    target = _opt(entry, CONF_DOOR_TARGET, DEFAULT_DOOR_TARGET)
+    code = _opt(entry, CONF_DOOR_DTMF, DEFAULT_DOOR_DTMF)
+    # Gli indirizzi BPT sono fissi (non configurabili): sono quelli del tuo
+    # impianto, ricavati dal traffico. Per un impianto diverso si cambiano qui.
+    src = DEFAULT_DOOR_SRC_ADDR
+    dst = DEFAULT_DOOR_DST_ADDR
 
     if method != "dtmf":
         if not target:

@@ -5,29 +5,24 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from homeassistant.components import media_source
 from homeassistant.components.media_player import (
-    BrowseMedia,
     MediaPlayerEntity,
     MediaPlayerEntityFeature,
     MediaPlayerState,
-    MediaType,
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN, LOGGER
-from .helpers import (
-    MediaSourceResolveError,
-    async_resolve_playback_url,
-    build_device_info,
-    get_ffmpeg_bin,
+from .const import (
+    ATTR_LINE_IN_USE,
+    ATTR_LINE_OWNER,
+    ATTR_REGISTERED,
+    DOMAIN,
 )
+from .helpers import build_device_info
 from .media_status import media_view
-from .sip_client.audio import FfmpegAudioSource
 from .sip_client.sip_client import SipClient, SipState
 
 
@@ -46,11 +41,9 @@ class SipMediaPlayer(MediaPlayerEntity):
 
     _attr_icon = "mdi:phone-in-talk"
     _attr_has_entity_name = True
-    _attr_supported_features = (
-        MediaPlayerEntityFeature.PLAY_MEDIA
-        | MediaPlayerEntityFeature.BROWSE_MEDIA
-        | MediaPlayerEntityFeature.STOP
-    )
+    # Rappresenta la linea: stato e dati della chiamata, nessun comando di
+    # riproduzione.
+    _attr_supported_features = MediaPlayerEntityFeature(0)
 
     def __init__(self, entry: ConfigEntry, entry_data: dict[str, Any]) -> None:
         """Initialize the media player."""
@@ -84,10 +77,7 @@ class SipMediaPlayer(MediaPlayerEntity):
         if state == SipState.IDLE:
             return MediaPlayerState.OFF
 
-        # If we are in call, check if an audio source is playing.
         if state == SipState.IN_CALL:
-            if self._client.media_playing:
-                return MediaPlayerState.PLAYING
             return MediaPlayerState.IDLE
 
         if state in (
@@ -100,17 +90,7 @@ class SipMediaPlayer(MediaPlayerEntity):
 
         return MediaPlayerState.OFF
 
-    # -- read-only call/playback info shown on the card -----------------
-    @property
-    def media_content_type(self) -> str | None:
-        """Mark playback as music so the card renders the now-playing area."""
-        if (
-            self.entry_data.get("state") == SipState.IN_CALL
-            and self._client.media_playing
-        ):
-            return MediaType.MUSIC
-        return None
-
+    # -- read-only call info shown on the card -----------------
     @property
     def media_title(self) -> str | None:
         """Human-readable description of what the line is doing."""
@@ -122,7 +102,7 @@ class SipMediaPlayer(MediaPlayerEntity):
         if state == SipState.ANSWERING:
             return "Connecting"
         if state == SipState.IN_CALL:
-            return "Playing message" if self._client.media_playing else "In call"
+            return "In call"
         return None
 
     @property
@@ -139,6 +119,8 @@ class SipMediaPlayer(MediaPlayerEntity):
         state = self.entry_data.get("state", SipState.IDLE)
         view = media_view(self._client, self.entry_data, time.time())
         return {
+            # Permette alla card di ricavare da sola l'entry_id (niente YAML).
+            "entry_id": self.entry.entry_id,
             "sip_state": str(state),
             "remote_party": self.entry_data.get("call_number") or "",
             "remote_name": self.entry_data.get("last_caller") or "",
@@ -149,66 +131,9 @@ class SipMediaPlayer(MediaPlayerEntity):
             "bytes_sent": view["bytes_sent"],
             "audio_path": view["audio_path"],
             "last_end_reason": view["last_end_reason"],
+            # Linea occupata (una card alla volta): le altre card mostrano "Occupato".
+            ATTR_LINE_IN_USE: self.entry_data.get("line_owner") is not None,
+            ATTR_LINE_OWNER: self.entry_data.get("line_owner") or "",
+            # Stato online del server/videocitofono (registrazione SIP).
+            ATTR_REGISTERED: bool(self.entry_data.get("registered")),
         }
-
-    # -- controls -------------------------------------------------------
-    async def async_browse_media(
-        self,
-        media_content_type: str | None = None,
-        media_content_id: str | None = None,
-    ) -> BrowseMedia:
-        """Browse audio media (TTS engines, local media) to play into the call."""
-        return await media_source.async_browse_media(
-            self.hass,
-            media_content_id,
-            content_filter=lambda item: item.media_content_type.startswith("audio/"),
-        )
-
-    async def async_play_media(
-        self, media_type: MediaType | str, media_id: str, **kwargs: Any
-    ) -> None:
-        """Play a piece of media (URL or TTS media source ID) to the call."""
-        if not self._client.in_call:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN, translation_key="not_in_call"
-            )
-
-        # Resolve a media-source ID (TTS, the media browser), make HA paths
-        # absolute and sign protected ones such as /media (ffmpeg is a separate
-        # process with no HA login session). Local paths and non-http(s)
-        # ffmpeg protocols (file:, concat:, pipe: ...) are refused.
-        try:
-            url = await async_resolve_playback_url(
-                self.hass, media_id, target_media_player=self.entity_id
-            )
-        except MediaSourceResolveError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="media_source_resolve_failed",
-                translation_placeholders={
-                    "media_id": media_id,
-                    "error": str(err.__cause__ or err),
-                },
-            ) from err
-        except ValueError as err:
-            raise HomeAssistantError(
-                translation_domain=DOMAIN,
-                translation_key="media_url_prepare_failed",
-                translation_placeholders={
-                    "url": str(media_id).partition("?")[0],
-                    "error": str(err),
-                },
-            ) from err
-
-        # A prepared HA URL may carry an authSig. Never put it in the log.
-        LOGGER.info("Streaming media to SIP call: %s", url.partition("?")[0])
-        source = FfmpegAudioSource(url=url, ffmpeg_bin=get_ffmpeg_bin(self.hass))
-        self._client.play_source(source)
-        self.async_write_ha_state()
-
-    async def async_media_stop(self) -> None:
-        """Stop playing the current audio source (does not end the call)."""
-        # flush=True: sources run up to _PCM_PREBUFFER_SEC ahead of real time,
-        # so without discarding queued PCM a stop stays audible for that long.
-        self._client.stop_audio(flush=True)
-        self.async_write_ha_state()
