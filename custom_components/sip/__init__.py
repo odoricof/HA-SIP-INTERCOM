@@ -72,6 +72,7 @@ from .recording import (
     default_recording_dir,
     delete_old_recordings,
     RecordingPathError,
+    recordings_media_id,
     resolve_recording_path,
     validate_recording_target,
 )
@@ -328,6 +329,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "call_number": "",
         # "Record calls" switch (restored by the switch entity).
         "record_enabled": False,
+        # Cartella delle registrazioni per il lettore della card ("" = fuori da Media).
+        "recordings_media_id": await hass.async_add_executor_job(
+            recordings_media_id,
+            _auto_recording_folder(hass, entry),
+            dict(hass.config.media_dirs),
+        ),
         # Gettone della card che tiene la "linea" (None = libera).
         "line_owner": None,
     }

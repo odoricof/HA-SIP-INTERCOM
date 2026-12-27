@@ -121,6 +121,9 @@ class SipMediaPlayer(MediaPlayerEntity):
         return {
             # Permette alla card di ricavare da sola l'entry_id (niente YAML).
             "entry_id": self.entry.entry_id,
+            # Cartella delle registrazioni scelta nelle opzioni, per il lettore
+            # della card.
+            "recordings_media_id": self.entry_data.get("recordings_media_id") or "",
             "sip_state": str(state),
             "remote_party": self.entry_data.get("call_number") or "",
             "remote_name": self.entry_data.get("last_caller") or "",

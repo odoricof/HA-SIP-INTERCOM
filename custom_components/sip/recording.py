@@ -45,6 +45,23 @@ def default_recording_dir(media_dirs: dict[str, str], fallback: str) -> str:
     return fallback
 
 
+def recordings_media_id(folder: str, media_dirs: dict[str, str]) -> str:
+    """Media id of ``folder`` for the card, or "" if it is outside Media."""
+    path = os.path.realpath(folder)
+    best: tuple[str, str] | None = None
+    for dir_id, root in media_dirs.items():
+        root = os.path.realpath(root)
+        inside = path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+        # With nested media folders the deepest one wins.
+        if inside and (best is None or len(root) > len(best[1])):
+            best = (dir_id, root)
+    if best is None:
+        return ""
+    rel = os.path.relpath(path, best[1]).replace(os.sep, "/")
+    base = f"media-source://media_source/{best[0]}"
+    return base if rel == "." else f"{base}/{rel}"
+
+
 def is_allowed_recording_path(path: str, roots: list[str]) -> bool:
     """True if ``path`` resolves inside one of ``roots``."""
     try:

@@ -14,7 +14,7 @@
  * auto_view: false                       (facoltativo, aprendo la card senza chiamate parte da sola l'autoinserimento; a fine chiamata torna nera)
  *                                         (l'apriporta e il suo metodo si impostano nelle opzioni dell'integrazione)
  * recorder: true                         (facoltativo, mostra in fondo il videoregistratore delle chiamate; false per nasconderlo)
- * rec_folder: intercom                   (facoltativo, cartella delle registrazioni nei media di Home Assistant; default "intercom")
+ *                                         (la cartella si imposta nelle opzioni dell'integrazione)
  * width: 100                             (facoltativo, larghezza della card in percentuale: 100 = larga quanto la finestra video; valori piu' bassi scalano tutto, card e pulsanti, proporzionalmente)
  * align: center                          (facoltativo, allineamento quando width < 100: center, left, right)
  *
@@ -1148,19 +1148,37 @@ class SipWebrtcCard extends HTMLElement {
   }
 
   _recNeedsRefresh() {
-    return !this._recFetched || Date.now() - this._recLoadedAt > 30000;
+    return (
+      !this._recFetched ||
+      Date.now() - this._recLoadedAt > 30000 ||
+      this._recFolderId() !== this._recLoadedFrom
+    );
+  }
+
+  // Cartella scelta nelle opzioni dell'integrazione, letta dal media_player:
+  // "" = cartella fuori da Media, undefined = dato non (ancora) disponibile.
+  _recFolderId() {
+    const st = this._hass && this._hass.states[this._config.media_player];
+    return st && st.attributes ? st.attributes.recordings_media_id : undefined;
+  }
+
+  _recEmptyText() {
+    return this._recFolderId() === "" ? "Cartella fuori da Media" : "Nessuna registrazione";
   }
 
   // Elenco delle registrazioni dalla cartella media dell'integrazione.
   _recFetchList() {
     if (this._recFetchPromise) return this._recFetchPromise;
-    const folder = (this._config.rec_folder || "intercom").replace(/^\/+|\/+$/g, "");
+    const folderId = this._recFolderId();
+    if (folderId === undefined) return Promise.resolve();
     this._recFetchPromise = (async () => {
       try {
-        const res = await this._hass.callWS({
-          type: "media_source/browse_media",
-          media_content_id: `media-source://media_source/local/${folder}`,
-        });
+        const res = folderId
+          ? await this._hass.callWS({
+              type: "media_source/browse_media",
+              media_content_id: folderId,
+            })
+          : null;
         const prevId = this._recList[this._recSel] && this._recList[this._recSel].id;
         const list = ((res && res.children) || [])
           .filter((ch) => ch && ch.can_play && ch.media_content_id)
@@ -1172,6 +1190,7 @@ class SipWebrtcCard extends HTMLElement {
           // il nome inizia con data e ora: il piu' recente per primo
           .sort((a, b) => (a.name < b.name ? 1 : a.name > b.name ? -1 : 0));
         this._recList = list;
+        this._recLoadedFrom = folderId;
         this._recFetched = true;
         this._recLoadedAt = Date.now();
         this._recSel = prevId ? list.findIndex((r) => r.id === prevId) : -1;
@@ -1179,6 +1198,7 @@ class SipWebrtcCard extends HTMLElement {
       } catch (err) {
         // Non martellare in caso di errore (cartella sbagliata, niente permessi...).
         this._recList = [];
+        this._recLoadedFrom = folderId;
         this._recFetched = true;
         this._recLoadedAt = Date.now();
         this._renderRecorder();
@@ -1208,7 +1228,7 @@ class SipWebrtcCard extends HTMLElement {
   async _recSelect(older) {
     if (this._recNeedsRefresh()) await this._recFetchList();
     if (this._recList.length === 0) {
-      this._flashBadge("Nessuna registrazione", "grey");
+      this._flashBadge(this._recEmptyText(), "grey");
       return;
     }
     const wasPlaying = this._recPlaying;
@@ -1230,7 +1250,7 @@ class SipWebrtcCard extends HTMLElement {
     }
     if (this._recNeedsRefresh()) await this._recFetchList();
     if (this._recList.length === 0) {
-      this._flashBadge("Nessuna registrazione", "grey");
+      this._flashBadge(this._recEmptyText(), "grey");
       return;
     }
     this._recPlay();
@@ -1239,7 +1259,7 @@ class SipWebrtcCard extends HTMLElement {
   async _recPlay() {
     const rec = this._recCurrent();
     if (!rec) {
-      this._flashBadge("Nessuna registrazione", "grey");
+      this._flashBadge(this._recEmptyText(), "grey");
       return;
     }
     // La registrazione ha la precedenza su "Attiva video": chiude il video live.
@@ -1460,7 +1480,6 @@ const EDITOR_SCHEMA = [
     { value: "jpeg", label: "JPEG" },
   ] } } },
   { name: "fps", selector: { number: { min: 1, max: 25, step: 1, mode: "box" } } },
-  { name: "rec_folder", selector: { text: {} } },
   { name: "number", selector: { text: {} } },
   { name: "entry_id", selector: { text: {} } },
 ];
@@ -1478,7 +1497,6 @@ const EDITOR_LABELS = {
   recorder: "Mostra il videoregistratore",
   video_mode: "Modo video",
   fps: "FPS (solo ripiego JPEG)",
-  rec_folder: "Cartella registrazioni",
   number: "Numero da comporre (facoltativo)",
   entry_id: "entry_id (di norma automatico)",
 };
